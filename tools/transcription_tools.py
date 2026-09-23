@@ -19,6 +19,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Optional, Dict, Any
+from urllib.parse import urlsplit
 
 from utils import is_truthy_value
 from tools.transcription_common import (
@@ -125,8 +126,20 @@ def _has_openai_audio_backend() -> bool:
 
 
 def _is_local_stt_provider(provider: str, stt_config: Dict[str, Any]) -> bool:
-    """Whether *provider* is exempt from Hermes's remote upload cap."""
-    return (provider or "").lower().strip() in {"local", "local_command"}
+    """Local backends have no remote upload cap and must receive untrimmed audio."""
+    provider = (provider or "").lower().strip()
+    if provider in {"local", "local_command"}:
+        return True
+    if provider != "openai":
+        return False
+    base_url = _get_stt_section(stt_config, "openai").get("base_url")
+    if not isinstance(base_url, str):
+        return False
+    try:
+        parsed = urlsplit(base_url)
+        return parsed.scheme in {"http", "https"} and parsed.hostname in {"127.0.0.1", "::1", "localhost"}
+    except ValueError:
+        return False
 
 
 # ---- Provider resolution ------------------------------------------------
@@ -423,8 +436,9 @@ def _transcribe_prepared_audio(
                 file_path = _convert_caf_to_wav(file_path, work_dir)
                 if not file_path:
                     return _error_result("CAF audio could not be converted to WAV.")
-        # Best-effort pre-upload silence trim for built-in cloud providers.
-        if provider in CLOUD_STT_PROVIDERS:
+        # Pre-upload silence trim belongs to remote providers only. A local
+        # archive endpoint must receive the original recording, including pauses.
+        if provider in CLOUD_STT_PROVIDERS and not _is_local_stt_provider(provider, stt_config):
             trimmed = _trim_silence_for_cloud_stt(file_path, stt_config)
             if trimmed:
                 file_path = trimmed

@@ -661,7 +661,7 @@ export function usePromptActions({
   )
 
   const transcribeVoiceAudio = useCallback(
-    async (audio: Blob) => {
+    async (audio: Blob, durationMs?: number) => {
       if (!sttEnabled) {
         throw new Error(copy.sttDisabled)
       }
@@ -679,7 +679,7 @@ export function usePromptActions({
       }
 
       const dataUrl = await blobToDataUrl(audio)
-      const result = await transcribeAudio(dataUrl, audio.type)
+      const result = await transcribeAudio(dataUrl, audio.type, durationMs)
 
       return result.transcript
     },

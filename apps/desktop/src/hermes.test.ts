@@ -720,10 +720,13 @@ describe('Hermes REST helpers', () => {
     })
   })
 
-  it('bounds blocking transcription timeouts by payload length', () => {
+  it('budgets CPU transcription beyond the old ten-minute IPC ceiling', () => {
     expect(audioTranscribeRequestTimeoutMs('data:audio/webm;base64,AA==')).toBe(AUDIO_TRANSCRIBE_MIN_REQUEST_TIMEOUT_MS)
     expect(audioTranscribeRequestTimeoutMs('x'.repeat(3_000_000))).toBe(300_000)
-    expect(audioTranscribeRequestTimeoutMs('x'.repeat(9_000_000))).toBe(AUDIO_TRANSCRIBE_MAX_REQUEST_TIMEOUT_MS)
+    expect(audioTranscribeRequestTimeoutMs('x'.repeat(9_000_000))).toBe(900_000)
+    // Compression ratio cannot determine duration; a small 2h Opus clip
+    // must still have enough CPU transcription time.
+    expect(audioTranscribeRequestTimeoutMs('data:audio/webm;base64,AA==', 7_200_000)).toBe(14_580_000)
   })
 
   it('uses an extended timeout for blocking transcription', async () => {
@@ -745,6 +748,15 @@ describe('Hermes REST helpers', () => {
       path: '/api/audio/transcribe',
       timeoutMs: AUDIO_TRANSCRIBE_MIN_REQUEST_TIMEOUT_MS
     })
+  })
+
+  it('forwards recorder duration into the transcription IPC timeout', async () => {
+    api.mockResolvedValueOnce({ ok: true, provider: 'openai', transcript: 'long dictation' })
+    await transcribeAudio('data:audio/webm;base64,AA==', 'audio/webm', 7_200_000)
+    expect(api).toHaveBeenCalledWith(expect.objectContaining({
+      path: '/api/audio/transcribe',
+      timeoutMs: 14_580_000
+    }))
   })
 
   it('defaults model options to configured providers only', async () => {

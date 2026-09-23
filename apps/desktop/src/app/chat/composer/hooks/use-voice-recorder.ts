@@ -9,7 +9,7 @@ import { useMicRecorder } from './use-mic-recorder'
 
 interface VoiceRecorderOptions {
   maxRecordingSeconds: number
-  onTranscribeAudio?: (audio: Blob) => Promise<string>
+  onTranscribeAudio?: (audio: Blob, durationMs?: number) => Promise<string>
   focusInput: () => void
   onTranscript: (text: string) => void
 }
@@ -62,7 +62,7 @@ export function useVoiceRecorder({
     setVoiceStatus('transcribing')
 
     try {
-      const transcript = (await onTranscribeAudio(result.audio)).trim()
+      const transcript = (await onTranscribeAudio(result.audio, result.durationMs)).trim()
 
       if (!transcript) {
         notify({ kind: 'warning', title: voiceCopy.noSpeechDetected, message: voiceCopy.tryRecordingAgain })
@@ -90,7 +90,7 @@ export function useVoiceRecorder({
       setElapsedSeconds(0)
       setVoiceStatus('recording')
       intervalRef.current = window.setInterval(() => setElapsedSeconds((Date.now() - startedAtRef.current) / 1000), 250)
-      const cap = Math.max(1, Math.min(Math.trunc(maxRecordingSeconds), 600))
+      const cap = Math.max(1, Math.trunc(maxRecordingSeconds))
       timeoutRef.current = window.setTimeout(() => void stop(), cap * 1000)
     } catch (error) {
       setVoiceStatus('idle')

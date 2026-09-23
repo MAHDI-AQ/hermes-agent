@@ -40,7 +40,9 @@ _AUDIO_MIME_EXTENSIONS: Dict[str, str] = {
     "video/webm": ".webm",
 }
 
-_MAX_TRANSCRIPTION_UPLOAD_BYTES = 25 * 1024 * 1024
+# The Desktop's configured two-hour dictations can exceed the 25 MiB cloud
+# limit; keep a finite admission bound for its local archive relay.
+_MAX_TRANSCRIPTION_UPLOAD_BYTES = 200 * 1024 * 1024
 
 _SPEAK_MIME_BY_EXT = {
     ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav",
@@ -91,6 +93,8 @@ async def transcribe_audio_upload(
     if not (normalized_mime_type.startswith("audio/") or normalized_mime_type == "video/webm"):
         raise HTTPException(status_code=400, detail="Payload must be an audio recording")
 
+    if len(encoded) > 4 * ((_MAX_TRANSCRIPTION_UPLOAD_BYTES + 2) // 3):
+        raise HTTPException(status_code=413, detail="Audio recording is too large")
     try:
         audio_bytes = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError):
