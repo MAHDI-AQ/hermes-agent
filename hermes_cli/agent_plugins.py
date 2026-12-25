@@ -436,7 +436,12 @@ def _translate_stdio(config: Mapping[str, Any], plugin_root: Path, data_root: Pa
     cwd = config.get("cwd")
     if cwd is not None and not isinstance(cwd, str):
         raise ValueError("cwd must be a string")
-    cwd_path = plugin_root if cwd is None else _resolve_scoped_path(cwd, plugin_root, data_root)
+    # Default to data_root (writable, plugin-owned) rather than plugin_root. The package dir is
+    # never renamed while a stdio child holds it as cwd on Windows (WinError 32), which blocks
+    # plugin updates; data_root is a safe, writable cwd that does not pin the package tree.
+    cwd_path = data_root if cwd is None else _resolve_scoped_path(cwd, plugin_root, data_root)
+    if cwd is None:
+        data_root.mkdir(parents=True, exist_ok=True)
     if create_data:
         data_root.mkdir(parents=True, exist_ok=True)
         # The MCP client starts stdio servers with this cwd. Create only data-root descendants;

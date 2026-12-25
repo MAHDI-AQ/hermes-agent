@@ -68,7 +68,7 @@ def test_loads_manifest_skill_and_stdio_server(tmp_path: Path) -> None:
     server = package.mcp_servers["worker"]
     assert server["command"] == "python"
     assert server["args"] == [str(root.resolve()) + "/server.py", "${UNKNOWN}"]
-    assert server["cwd"] == str(root.resolve())
+    assert server["cwd"] == str((tmp_path / "data").resolve())
     assert server["env"]["PLUGIN_ROOT"] == str(root.resolve())
     assert server["env"]["PLUGIN_DATA"] == str((tmp_path / "data").resolve())
     assert server["env"]["CACHE"] == str((tmp_path / "data").resolve()) + "/cache"
