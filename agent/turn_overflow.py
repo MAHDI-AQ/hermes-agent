@@ -350,12 +350,16 @@ def _try_shrink_413_images(st: _Recovery, _retry: TurnRetryState, error_msg: str
     )
     if target_bytes is None:
         return None
+    from tools.vision_tools_history_budget import is_lossless_passthrough
+    # On the first 413 retry pass with lossless enabled, keep PNG (force_jpeg=False) before allowing JPEG on pass 2.
+    first_pass = _retry.payload_image_shrink_attempts == 0
+    force_jpeg = not (first_pass and is_lossless_passthrough())
     _retry.payload_image_shrink_attempts += 1
     shrank = shrink_and_cache_image_parts(
         st.agent,
         st.api_messages,
         target_bytes=target_bytes,
-        force_jpeg=True,
+        force_jpeg=force_jpeg,
         allow_partial=True,
     )
     if is_interrupt_requested(st.agent):

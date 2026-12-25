@@ -1193,6 +1193,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # an explicit number applies everywhere; 0 = unlimited.
         "max_calls_per_image": None,
         "replay_recent_images": 3,  # newest user images re-sent on turns rebuilt from state.db; 0 = off
+        # Opt-in zero-downscale / zero-JPEG passthrough for lossless PNGs up to lossless_max_bytes
+        # (env HERMES_VISION_LOSSLESS=1 overrides). Default False preserves compact history embeds.
+        "lossless_passthrough": False,
+        "lossless_max_bytes": 16 * 1024 * 1024,
     },
     # "Hey Hermes" hands-free wake word: always-on, on-device hotword detection that starts a fresh
     # voice session. Off by default; toggle with /wake.

@@ -25,6 +25,8 @@ from tools.registry import tool_error
 _DEFAULT_EMBED_TARGET_BYTES = 256 * 1024
 _MIN_EMBED_TARGET_BYTES = 64 * 1024
 _MAX_EMBED_TARGET_BYTES = 4 * 1024 * 1024
+_DEFAULT_LOSSLESS_MAX_BYTES = 16 * 1024 * 1024
+_LOSSLESS_EMBED_TARGET_BYTES_CAP = 20 * 1024 * 1024
 
 # Delegated subagents run unattended and cannot be steered mid-loop from the CLI, so they get a
 # cap by default; the main agent stays unlimited unless the user sets ``vision.max_calls_per_image``.
@@ -44,8 +46,44 @@ def _cfg_vision(key: str, default=None):
         return default
 
 
+def _parse_bool_flag(raw: Any) -> Optional[bool]:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        norm = raw.strip().lower()
+        if norm in {"1", "true", "yes", "on"}:
+            return True
+        if norm in {"0", "false", "no", "off"}:
+            return False
+    return None
+
+
+def is_lossless_passthrough() -> bool:
+    """True when zero-downscale / zero-JPEG lossless PNG passthrough is enabled.
+
+    Checks ``HERMES_VISION_LOSSLESS`` env var first, then ``vision.lossless_passthrough`` in config.yaml.
+    """
+    env_flag = _parse_bool_flag(os.environ.get("HERMES_VISION_LOSSLESS", ""))
+    if env_flag is not None:
+        return env_flag
+    cfg_flag = _parse_bool_flag(_cfg_vision("lossless_passthrough", default=False))
+    return bool(cfg_flag)
+
+
+def resolve_lossless_max_bytes() -> int:
+    """``vision.lossless_max_bytes`` clamped to 64 KiB..20 MiB; 16 MiB default on a bad value."""
+    raw = _cfg_vision("lossless_max_bytes", default=_DEFAULT_LOSSLESS_MAX_BYTES)
+    try:
+        if isinstance(raw, bool):
+            raise ValueError("boolean is not a byte budget")
+        target = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return _DEFAULT_LOSSLESS_MAX_BYTES
+    return min(max(target, _MIN_EMBED_TARGET_BYTES), _LOSSLESS_EMBED_TARGET_BYTES_CAP)
+
+
 def resolve_embed_target_bytes() -> int:
-    """``vision.embed_target_bytes`` clamped to 64 KiB..4 MiB; the 256 KB default on a bad value."""
+    """``vision.embed_target_bytes`` clamped to 64 KiB..4 MiB (or 20 MiB when lossless is enabled)."""
     raw = _cfg_vision("embed_target_bytes", default=_DEFAULT_EMBED_TARGET_BYTES)
     try:
         if isinstance(raw, bool):
@@ -53,7 +91,8 @@ def resolve_embed_target_bytes() -> int:
         target = int(raw)
     except (TypeError, ValueError, OverflowError):
         return _DEFAULT_EMBED_TARGET_BYTES
-    return min(max(target, _MIN_EMBED_TARGET_BYTES), _MAX_EMBED_TARGET_BYTES)
+    upper = _LOSSLESS_EMBED_TARGET_BYTES_CAP if is_lossless_passthrough() else _MAX_EMBED_TARGET_BYTES
+    return min(max(target, _MIN_EMBED_TARGET_BYTES), upper)
 
 
 def resolve_repeat_cap() -> int:

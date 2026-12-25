@@ -602,7 +602,9 @@ def _mcp_native_image_part(path: str) -> Optional[tuple[dict[str, Any], Optional
     from PIL import Image
     from tools.vision_tools import (_EMBED_MAX_DIMENSION, _MAX_BASE64_BYTES, _build_scale_note,
                                     _resize_image_for_vision)
-    from tools.vision_tools_history_budget import resolve_embed_target_bytes
+    from tools.vision_tools_history_budget import (
+        is_lossless_passthrough, resolve_embed_target_bytes, resolve_lossless_max_bytes,
+    )
     from tools.vision_tools_image_prep import (_detect_image_mime_type_from_bytes, _normalize_to_supported_image,
                                                _validate_raster_image_decodable)
     src = Path(path)
@@ -613,7 +615,14 @@ def _mcp_native_image_part(path: str) -> Optional[tuple[dict[str, Any], Optional
     if err or normalized is None:
         return None
     scale: dict[str, int] = {}
-    target = min(resolve_embed_target_bytes(), _MAX_BASE64_BYTES)
+    lossless_cap = resolve_lossless_max_bytes()
+    lossless_png = is_lossless_passthrough() and mime == "image/png" and normalized.stat().st_size <= lossless_cap
+    target = (
+        min(_MAX_BASE64_BYTES, max(resolve_embed_target_bytes(), (lossless_cap * 4) // 3 + 128))
+        if lossless_png
+        else min(resolve_embed_target_bytes(), _MAX_BASE64_BYTES)
+    )
+    max_dim = None if lossless_png else _EMBED_MAX_DIMENSION
     try:
         # A valid header over a truncated pixel stream passes the sniff and the cache; one undecodable
         # part makes the provider reject the whole request, so decode every frame first (as vision_analyze).
@@ -622,11 +631,11 @@ def _mcp_native_image_part(path: str) -> Optional[tuple[dict[str, Any], Optional
         with Image.open(normalized) as image:
             dims = image.size
         url = _resize_image_for_vision(normalized, mime_type=mime, max_base64_bytes=target,
-                                       max_dimension=_EMBED_MAX_DIMENSION, force_jpeg=True, scale_out=scale)
+                                       max_dimension=max_dim, force_jpeg=not lossless_png, scale_out=scale)
     finally:
         if normalized != src:
             normalized.unlink(missing_ok=True)
-    if max(scale.get("new_width", dims[0]), scale.get("new_height", dims[1])) > _EMBED_MAX_DIMENSION:
+    if not lossless_png and max(scale.get("new_width", dims[0]), scale.get("new_height", dims[1])) > _EMBED_MAX_DIMENSION:
         return None
     if len(url) > target:
         return None

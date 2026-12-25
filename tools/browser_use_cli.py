@@ -342,16 +342,33 @@ def _find_screenshot(stdout: str, since: float) -> Optional[str]:
 def _native_screenshot_result(result: dict[str, Any], path: str) -> Optional[dict[str, Any]]:
     """Build a multimodal tool result attaching path for vision models"""
     try:
-        from tools.vision_tools import (_EMBED_MAX_DIMENSION,
+        from tools.vision_tools import (_EMBED_MAX_DIMENSION, _MAX_BASE64_BYTES,
                                         _resize_image_for_vision, _should_use_native_vision_fast_path)
-        from tools.vision_tools_history_budget import resolve_embed_target_bytes
+        from tools.vision_tools_history_budget import (
+            is_lossless_passthrough, resolve_embed_target_bytes, resolve_lossless_max_bytes,
+        )
         if not _should_use_native_vision_fast_path():
             return None
         # History-reuse cap: this data URL bakes into the tool result and is re-sent every later turn —
         # same policy as the vision_analyze native embed.
-        data_url = _resize_image_for_vision(Path(path), mime_type="image/png",
-                                            max_base64_bytes=resolve_embed_target_bytes(),
-                                            max_dimension=_EMBED_MAX_DIMENSION, force_jpeg=True)
+        lossless_cap = resolve_lossless_max_bytes()
+        is_lossless_png = (
+            is_lossless_passthrough()
+            and path.lower().endswith(".png")
+            and os.path.getsize(path) <= lossless_cap
+        )
+        if is_lossless_png:
+            max_b64 = min(_MAX_BASE64_BYTES, max(resolve_embed_target_bytes(), (lossless_cap * 4) // 3 + 128))
+            data_url = _resize_image_for_vision(
+                Path(path), mime_type="image/png",
+                max_base64_bytes=max_b64, max_dimension=None, force_jpeg=False,
+            )
+        else:
+            data_url = _resize_image_for_vision(
+                Path(path), mime_type="image/png",
+                max_base64_bytes=resolve_embed_target_bytes(),
+                max_dimension=_EMBED_MAX_DIMENSION, force_jpeg=True,
+            )
         text = json.dumps(result, ensure_ascii=False)
         attached = text + "\n\nThe screenshot from this call is attached — inspect it with your native vision."
         return {"_multimodal": True, "text_summary": text, "meta": {"screenshot_path": path, "native_vision": True},

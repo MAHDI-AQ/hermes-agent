@@ -39,10 +39,12 @@ from terminal_backends.credential_files import to_agent_visible_cache_path
 from tools.debug_helpers import DebugSession
 from tools.website_policy import check_website_access
 from tools.vision_tools_history_budget import (
+    is_lossless_passthrough as _is_lossless_passthrough,
     native_turn_duplicate as _native_turn_duplicate,
     record_embed as _record_embed,
     release_embed as _release_embed,
     repeat_refusal as _repeat_refusal,
+    resolve_lossless_max_bytes as _resolve_lossless_max_bytes,
     resolve_repeat_cap as _resolve_repeat_cap,
     resolve_embed_target_bytes as _resolve_embed_target_bytes,
 )
@@ -747,15 +749,22 @@ async def _vision_analyze_native(
         # limits — history embeds are sized smaller so repeated vision_analyze turns don't blow the context
         # (#92699).
         embed_target_bytes = _resolve_embed_target_bytes()
-        _over_dims = await _run_encode_on_cpu_executor(
-            _image_exceeds_dimension, prepared.path, _EMBED_MAX_DIMENSION)
-        if len(image_data_url) > embed_target_bytes or _over_dims:
-            image_data_url = await _resize_prepared(
-                prepared, _scale_info,
-                max_base64_bytes=embed_target_bytes, max_dimension=_EMBED_MAX_DIMENSION, force_jpeg=True)
-            # Reject rather than embed a session-wedging payload.
-            if len(image_data_url) > _MAX_BASE64_BYTES:
-                return tool_error(_too_large_message(image_data_url), success=False)
+        lossless_png = (
+            _is_lossless_passthrough()
+            and prepared.mime == "image/png"
+            and prepared.size_bytes <= _resolve_lossless_max_bytes()
+            and len(image_data_url) <= _MAX_BASE64_BYTES
+        )
+        if not lossless_png:
+            _over_dims = await _run_encode_on_cpu_executor(
+                _image_exceeds_dimension, prepared.path, _EMBED_MAX_DIMENSION)
+            if len(image_data_url) > embed_target_bytes or _over_dims:
+                image_data_url = await _resize_prepared(
+                    prepared, _scale_info,
+                    max_base64_bytes=embed_target_bytes, max_dimension=_EMBED_MAX_DIMENSION, force_jpeg=True)
+                # Reject rather than embed a session-wedging payload.
+                if len(image_data_url) > _MAX_BASE64_BYTES:
+                    return tool_error(_too_large_message(image_data_url), success=False)
         embedded = True
         if not reserved:
             _record_embed(image_url)

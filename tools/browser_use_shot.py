@@ -22,9 +22,21 @@ from typing import Any, Callable, Optional
 # A png that has not arrived by then will not: a visible tab answers in well under a second, a hidden
 # one on Browser Use cloud never does. jpeg on the same hidden tab answers in a few seconds.
 PNG_DEADLINE_S = 10.0
+LOSSLESS_PNG_DEADLINE_S = 30.0
 JPEG_DEADLINE_S = 60.0
 _HARNESS_MODULE = "browser_harness.helpers"
 _log = logging.getLogger("hermes_browser_use_shot")
+
+
+def _is_lossless_png() -> bool:
+    """True when ``HERMES_BROWSER_LOSSLESS_PNG`` (or ``HERMES_VISION_LOSSLESS``) requests strict PNG capture."""
+    for env_name in ("HERMES_BROWSER_LOSSLESS_PNG", "HERMES_VISION_LOSSLESS"):
+        raw = os.environ.get(env_name, "").strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            return True
+        if raw in {"0", "false", "no", "off"}:
+            return False
+    return False
 
 
 def _default_shot_path() -> str:
@@ -50,8 +62,10 @@ def _bring_to_front_if_hidden(cdp: Callable[..., Any], current_tab: Callable[[],
 
 def _write_shot(data: bytes, path: str, fmt: str) -> None:
     """Write ``data`` (encoded as ``fmt``) to ``path``, re-encoding a jpeg as png when the path says png:
-    callers and the screenshot embed trust the extension."""
+    callers and the screenshot embed trust the extension. Under lossless mode refuse lossy JPEG disguised as PNG."""
     if fmt == "jpeg" and path.lower().endswith(".png"):
+        if _is_lossless_png():
+            raise RuntimeError("Lossless PNG mode refused lossy JPEG fallback for .png path")
         from PIL import Image
         Image.open(io.BytesIO(data)).save(path, format="PNG")
         return
@@ -63,25 +77,32 @@ def make_capture_screenshot(cdp: Callable[..., Any], current_tab: Callable[[], d
                             activate_hidden: Callable[[], bool] = lambda: False) -> Callable[..., str]:
     """``activate_hidden()`` is true only on a browser no human watches (cloud): on the user's own or
     connected Chrome, activating the agent's tab would switch the tab they are looking at. Every backend
-    keeps the bounded png attempt and the jpeg fallback."""
+    keeps the bounded png attempt and the jpeg fallback (unless lossless PNG mode is enabled)."""
     def capture_screenshot(path=None, full=False, max_dim=None):
         """Save a PNG of the current viewport. Set max_dim=1800 on a 2x display to keep the file under
         the 2000px-per-side limit some image-aware LLMs enforce."""
         path = os.fspath(path or _default_shot_path())  # a pathlib.Path works too
         if activate_hidden():
             _bring_to_front_if_hidden(cdp, current_tab)
+        lossless = _is_lossless_png()
+        png_deadline = LOSSLESS_PNG_DEADLINE_S if lossless else PNG_DEADLINE_S
         fmt = "png"
         try:
-            r = cdp("Page.captureScreenshot", _response_timeout=PNG_DEADLINE_S,
+            r = cdp("Page.captureScreenshot", _response_timeout=png_deadline,
                     format="png", captureBeyondViewport=full)
-        except TimeoutError:
+        except TimeoutError as png_err:
+            if lossless:
+                raise RuntimeError(
+                    f"Page.captureScreenshot lossless PNG timed out after {png_deadline:g}s "
+                    "(JPEG fallback disabled by HERMES_BROWSER_LOSSLESS_PNG/HERMES_VISION_LOSSLESS)"
+                ) from png_err
             fmt = "jpeg"
             try:
                 r = cdp("Page.captureScreenshot", _response_timeout=JPEG_DEADLINE_S,
                         format="jpeg", quality=90, captureBeyondViewport=full)
             except TimeoutError as e:
                 raise RuntimeError(
-                    f"Page.captureScreenshot timed out (png after {PNG_DEADLINE_S:g}s, "
+                    f"Page.captureScreenshot timed out (png after {png_deadline:g}s, "
                     f"jpeg after {JPEG_DEADLINE_S:g}s)") from e
         _write_shot(base64.b64decode(r["data"]), path, fmt)
         if max_dim:

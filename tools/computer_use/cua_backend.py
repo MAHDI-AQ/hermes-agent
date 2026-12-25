@@ -134,7 +134,11 @@ def _manifest_is_mode_independent(path: str) -> bool:
     return isinstance(version, int) and not isinstance(version, bool) and version >= 3
 
 def _computer_use_max_image_dimension() -> Optional[int]:
-    """``computer_use.max_image_dimension`` longest-edge cap (default 1456 = aux-vision downscale); ``0``/negative -> None."""
+    """``computer_use.max_image_dimension`` longest-edge cap (default 0 / disabled when lossless enabled,
+    else 1456 = aux-vision downscale); ``0``/negative -> None."""
+    from tools.vision_tools_history_budget import is_lossless_passthrough
+    if is_lossless_passthrough():
+        return None
     try:
         dim = int(_computer_use_cfg().get("max_image_dimension", 1456))
     except (TypeError, ValueError):
