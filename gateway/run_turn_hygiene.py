@@ -109,6 +109,16 @@ class GatewayTurnHygieneMixin:
             return
         hs.compression_enabled = str(_comp_cfg.get("enabled", True)).lower() in {"true", "1", "yes"}
 
+        # Raise-only lift (PR #119043-style): when the global compression.threshold sits above the
+        # hygiene's 0.85 default but below 1.0, lift the hygiene gate so it cannot pre-empt the
+        # compressor's higher trigger (e.g. 0.926). Never lowers threshold_pct.
+        try:
+            _ct = float(_comp_cfg.get("threshold"))
+        except (TypeError, ValueError):
+            _ct = None
+        if _ct is not None and 0.85 < _ct < 1.0:
+            hs.threshold_pct = max(hs.threshold_pct, _ct)
+
         def _knob(key, current, cast, allow_zero=False):
             raw = _comp_cfg.get(key)
             if raw is None:
