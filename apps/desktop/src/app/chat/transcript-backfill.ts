@@ -384,12 +384,38 @@ interface StoredRowSlot {
   leading: ChatMessage[]
 }
 
+/** A parked clarify request (`#162028`) is an ordinary assistant row with no
+ *  stored id and no pending/interim/error flag — either carrying the `clarify-`
+ *  id prefix or holding an unresolved `clarify` tool-call part. */
+function isParkedClarifyRow(message: ChatMessage): boolean {
+  if (message.role !== 'assistant' || message.rowId !== undefined) {
+    return false
+  }
+
+  return (
+    message.id.startsWith('clarify-') ||
+    message.parts.some(part => part.type === 'tool-call' && part.toolName === 'clarify' && part.result === undefined)
+  )
+}
+
 /** A running turn has no receipt yet. When the page stores its send, drop that live prompt and
  *  everything trailing it from the grafted window so the pending-turn reconcilers every caller
  *  runs next see the same boundary as the short-chat path and re-attach live streams and queued
  *  follow-ups in order. A mid-turn send opens no turn: only its bubble and the narration the page
- *  holds go, since a `/btw` answer or newer narration below it may be stored nowhere. */
-function withoutLiveTurnsThePageStores(trailing: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
+ *  holds go, since a `/btw` answer or newer narration below it may be stored nowhere.
+ *
+ *  Also retires settled assistant bubbles with `rowId === undefined` that trail the window's
+ *  newest stored row when the refreshed tail's newest row is newer still: these are stale live
+ *  copies from compacted-turn skipped hydrates or delegation wakes without a `user-${submission_id}`
+ *  lead-in. Intermediate live-turn bubbles never reach `trailing` (they travel as `leading` rows
+ *  bound to the next stored row), so this check cannot retire them. Parked clarify rows
+ *  (`#162028`) are explicitly preserved alongside live/incomplete/error/user rows. */
+function withoutLiveTurnsThePageStores(
+  trailing: ChatMessage[],
+  page: ChatMessage[],
+  windowNewest = Number.NaN,
+  pageNewest = Number.NaN
+): ChatMessage[] {
   const stored = new Set(page.flatMap(message => heldSubmissionIds(message).map(id => `user-${id}`)))
   const start = trailing.findIndex(message => message.role === 'user' && stored.has(message.id))
   const kept = start < 0 ? trailing : trailing.slice(0, start)
@@ -397,6 +423,27 @@ function withoutLiveTurnsThePageStores(trailing: ChatMessage[], page: ChatMessag
   const sent = kept.findIndex(isStoredSend)
 
   if (sent < 0) {
+    if (
+      start < 0 &&
+      Number.isFinite(windowNewest) &&
+      Number.isFinite(pageNewest) &&
+      pageNewest > windowNewest
+    ) {
+      const hasUserMessage = kept.some(message => message.role === 'user')
+      const hasActiveOrIncomplete = kept.some(
+        m =>
+          m.pending ||
+          m.persistedTurn?.complete === false ||
+          m.durableComplete === false ||
+          Boolean(m.error) ||
+          isParkedClarifyRow(m)
+      )
+
+      if (!hasUserMessage && !hasActiveOrIncomplete) {
+        return []
+      }
+    }
+
     return kept
   }
 
@@ -591,7 +638,22 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
       message
     ])
 
-  const previousTrailing = withoutLiveTurnsThePageStores(rawPreviousTrailing, [...stored, ...refreshedTrailing])
+  // Window's newest durable row across ALL source ids (folded assistant bubbles
+  // hold newer row IDs in parts[].sourceRowId, not just message.rowId). When the
+  // refreshed tail's newest row (pageNewest) is newer still, settled rowId-less
+  // assistant bubbles in previousTrailing are stale copies superseded by the DB.
+  const windowNewest = previous.reduce((max, message) => {
+    const ids = transcriptRowIds(message)
+
+    return ids.length ? Math.max(max, ...ids) : max
+  }, 0)
+
+  const previousTrailing = withoutLiveTurnsThePageStores(
+    rawPreviousTrailing,
+    [...stored, ...refreshedTrailing],
+    windowNewest,
+    pageNewest
+  )
 
   // A notice whose anchor row the page dropped after all still stays on screen.
   const unplaced = [...anchored.entries()].filter(([rowId]) => !byRowId.has(rowId)).flatMap(([, notices]) => notices)
