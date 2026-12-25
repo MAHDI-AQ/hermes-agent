@@ -50,6 +50,7 @@ from tools.vision_tools_image_prep import (
     _VISION_MAX_VALIDATED_AGGREGATE_PIXELS,
     _VISION_MAX_VALIDATED_FRAME_COUNT,
     _crop_image_region,
+    _detect_image_mime_type_from_bytes,
     _determine_mime_type,
     _image_exceeds_dimension,
     _normalize_to_supported_image,
@@ -447,18 +448,23 @@ def _resize_image_for_vision(image_path: Path, mime_type: Optional[str] = None,
     embeds (#92699) opt in so a text-heavy screenshot keeps its readable resolution and shrinks via JPEG
     quality instead. Images already under both caps are returned unchanged (still PNG).
     """
+    def _passthrough_data_url() -> str:
+        raw_bytes = image_path.read_bytes()
+        effective_mime = _detect_image_mime_type_from_bytes(raw_bytes) or mime_type or _determine_mime_type(image_path)
+        return f"data:{effective_mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+
     file_size = image_path.stat().st_size
     estimated_b64 = (file_size * 4) // 3 + 100  # base64 ~4/3 + data URL header
     data_url = None
     if estimated_b64 <= max_base64_bytes and not (
         max_dimension is not None and _image_exceeds_dimension(image_path, max_dimension)
     ):
-        data_url = _image_to_base64_data_url(image_path, mime_type=mime_type)
+        data_url = _passthrough_data_url()
         if len(data_url) <= max_base64_bytes:
             return data_url
 
     def _raw() -> str:
-        return data_url or _image_to_base64_data_url(image_path, mime_type=mime_type)
+        return data_url or _passthrough_data_url()
     Image = _import_pillow_for_resize()
     if Image is None:
         logger.info("Pillow not installed — cannot auto-resize oversized image")

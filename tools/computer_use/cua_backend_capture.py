@@ -439,7 +439,17 @@ class _CaptureMixin:
                 "cua-driver vision capture returned no image over MCP (window_id=%s); re-fetching via CLI transport",
                 self._active_window_id) or {}
             if cli_out.get("images"):
-                png_b64, image_mime_type = cli_out["images"][0], "image/png"
+                png_b64 = cli_out["images"][0]
+                if png_b64.startswith("/9j/"):
+                    image_mime_type = "image/jpeg"
+                elif png_b64.startswith("iVBOR"):
+                    image_mime_type = "image/png"
+                elif png_b64.startswith("UklGR"):
+                    image_mime_type = "image/webp"
+                elif png_b64.startswith("R0lGOD"):
+                    image_mime_type = "image/gif"
+                else:
+                    image_mime_type = "image/png"
         return png_b64, image_mime_type, [], window_title
 
     def _capture_window_state(self) -> tuple[Optional[str], Optional[str], list[UIElement], str]:
